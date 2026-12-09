@@ -31,27 +31,96 @@ const CONTROL_CONFIG = [
     { key: "gamma", symbol: "☣︎", label: "Gamma", step: 0.01, min: 0, max: 3, extendedMin: 0, extendedMax: 10 },
     { key: "sharpness", symbol: "⛆", label: "Sharpness", step: 1, min: -100, max: 100, extendedMin: -500, extendedMax: 500 }
 ];
+
 const BUILT_IN_PROFILES = {
+    // Reference
     Default: { ...DEFAULT_SETTINGS },
-    Balanced: { ...DEFAULT_SETTINGS, contrast: -3, saturate: -5, temperature: 3 },
-    "Dim Viewing": { ...DEFAULT_SETTINGS, brightness: -15, contrast: -5, saturate: -8, temperature: 10 },
-    "Low Distraction": { ...DEFAULT_SETTINGS, brightness: -8, contrast: -10, saturate: -35, temperature: 8 },
-    "Soft Contrast": { ...DEFAULT_SETTINGS, contrast: -15, saturate: -8 },
-    "Lifted Shadows": { ...DEFAULT_SETTINGS, brightness: 5, contrast: -8, gamma: 0.9 },
-    "Deep Contrast": { ...DEFAULT_SETTINGS, contrast: 12, saturate: 4, gamma: 1.05 },
-    "Natural Color": { ...DEFAULT_SETTINGS, saturate: -10 },
-    "Vivid (Mild)": { ...DEFAULT_SETTINGS, contrast: 5, saturate: 20 },
-    "Warm Media": { ...DEFAULT_SETTINGS, saturate: -5, temperature: 25 },
-    "Cool Media": { ...DEFAULT_SETTINGS, saturate: -3, temperature: -20 },
-    "Vivid Cool": { ...DEFAULT_SETTINGS, saturate: 24, temperature: -15 },
-    "Low Gamma": { ...DEFAULT_SETTINGS, saturate: 12, gamma: 0.9 },
-    "High Contrast": { ...DEFAULT_SETTINGS, contrast: 15, saturate: 5, gamma: 1.05 },
-    Grayscale: { ...DEFAULT_SETTINGS, saturate: -100 }
+
+    // Tonal Correction
+    "Shadow Recovery": {
+        ...DEFAULT_SETTINGS, gamma: 0.80
+    },
+    "Highlight Softening": {
+        ...DEFAULT_SETTINGS, brightness: -5, contrast: -8
+    },
+    "Flat Image Correction": {
+        ...DEFAULT_SETTINGS, contrast: 8
+    },
+    "Soft Contrast": {
+        ...DEFAULT_SETTINGS, contrast: -12
+    },
+    "Midtone Darkening": {
+        ...DEFAULT_SETTINGS, gamma: 1.20
+    },
+
+    // Viewing Comfort
+    "Dim Viewing": {
+        ...DEFAULT_SETTINGS, brightness: -15,
+        contrast: -5, gamma: 0.95, saturate: -5
+    },
+    "Night Viewing": {
+        ...DEFAULT_SETTINGS, brightness: -25,
+        contrast: -5, gamma: 0.95,
+        saturate: -15, temperature: 20
+    },
+    "Low Distraction": {
+        ...DEFAULT_SETTINGS, brightness: -8,
+        contrast: -10, saturate: -40, temperature: 8
+    },
+    "Minimal Distraction": {
+        ...DEFAULT_SETTINGS, brightness: -15,
+        contrast: -15, saturate: -75, sharpness: -3
+    },
+
+    // Color Enhancement
+    "Natural Soft": {
+        ...DEFAULT_SETTINGS, contrast: -3, saturate: -10
+    },
+    "Vivid Mild": {
+        ...DEFAULT_SETTINGS, contrast: 3, saturate: 12
+    },
+    "Vivid Strong": {
+        ...DEFAULT_SETTINGS, contrast: 5, saturate: 25
+    },
+    "Warm Media": {
+        ...DEFAULT_SETTINGS, saturate: -5, temperature: 20
+    },
+    "Cool Media": {
+        ...DEFAULT_SETTINGS, temperature: -15
+    },
+
+    // Content Specific
+    Anime: {
+        ...DEFAULT_SETTINGS, contrast: 3,
+        saturate: 10, sharpness: 2
+    },
+    "Compressed Video": {
+        ...DEFAULT_SETTINGS, contrast: -3,
+        saturate: -5, sharpness: -5
+    },
+    "Detail Enhancement": {
+        ...DEFAULT_SETTINGS, sharpness: 4
+    },
+    "Dark Gameplay": {
+        ...DEFAULT_SETTINGS, contrast: -5, gamma: 0.75
+    },
+
+    // Special Purpose
+    Grayscale: {
+        ...DEFAULT_SETTINGS, saturate: -100
+    },
+    "Soft Grayscale": {
+        ...DEFAULT_SETTINGS, contrast: -10,
+        saturate: -100, sharpness: -3
+    },
+    "High Contrast": {
+        ...DEFAULT_SETTINGS, contrast: 15
+    }
 };
+
 
 let settings = { ...DEFAULT_SETTINGS };
 let compatibilityMode = false;
-let showFullscreenGUI = false;
 let workOnImages = true;
 let extendedLimits = false;
 let profiles = cloneBuiltInProfiles();
@@ -80,7 +149,6 @@ function loadSavedState() {
             });
             profiles.Default = { ...DEFAULT_SETTINGS };
             compatibilityMode = saved.compatibilityMode === true;
-            showFullscreenGUI = saved.showFullscreenGUI === true;
             workOnImages = saved.workOnImages !== false;
             currentProfile = profiles[saved.currentProfile] ? saved.currentProfile : "Default";
             settings = clampSettings(profiles[currentProfile]);
@@ -113,7 +181,6 @@ function saveState() {
             profiles,
             currentProfile,
             compatibilityMode,
-            showFullscreenGUI,
             workOnImages,
             extendedLimits
         }));
@@ -528,7 +595,6 @@ input[type=text] {
             </div>
             <div class="vividness-checkbox-items-section">
                 <label class="vividness-checkbox-item vividness-compatibility-mode-input"><input id="vividness-compatibility" type="checkbox"> Compatibility Mode</label>
-                <label class="vividness-checkbox-item vividness-fullscreen-mode-gui-input"><input id="vividness-fullscreen" type="checkbox"> Show GUI on Fullscreen Video Mode</label>
                 <label class="vividness-checkbox-item vividness-work-on-images-input"><input id="vividness-images" type="checkbox"> Work on Images</label>
             </div>
             <div class="vividness-profiles-select-section">
@@ -587,11 +653,6 @@ input[type=text] {
         saveState();
         scanMedia(document, true);
     });
-    shadow.querySelector("#vividness-fullscreen").addEventListener("change", event => {
-        showFullscreenGUI = event.target.checked;
-        updatePanelVisibility();
-        saveState();
-    });
     shadow.querySelector("#vividness-images").addEventListener("change", event => {
         workOnImages = event.target.checked;
         if (!workOnImages) removeImageFilters();
@@ -613,7 +674,6 @@ input[type=text] {
     shadow.querySelector("#vividness-delete-profile").addEventListener("click", deleteProfile);
     shadow.querySelector("#vividness-close").addEventListener("click", togglePanel);
     shadow.querySelector("#vividness-compatibility").checked = compatibilityMode;
-    shadow.querySelector("#vividness-fullscreen").checked = showFullscreenGUI;
     shadow.querySelector("#vividness-images").checked = workOnImages;
     shadow.querySelector("#vividness-extended-limits").checked = extendedLimits;
     updateControlLimits();
@@ -653,10 +713,9 @@ function deleteProfile() {
 }
 
 function togglePanel() {
-    if (isFullscreen() && !showFullscreenGUI) return;
     panelOpen = !panelOpen;
     updatePanelVisibility();
-    if (panelOpen && isFullscreen() && showFullscreenGUI) {
+    if (panelOpen && isFullscreen()) {
         panelContent.querySelector("#brightness-range").focus({ preventScroll: true });
     }
 }
@@ -667,7 +726,7 @@ function isFullscreen() {
 
 function updatePanelVisibility() {
     const fullscreen = isFullscreen();
-    const visible = panelOpen && (!fullscreen || showFullscreenGUI);
+    const visible = panelOpen;
     const modal = visible && fullscreen;
     if (panel.open && panelModal !== modal) {
         panel.close();
@@ -730,7 +789,7 @@ function initialize() {
         const isProfileCycleShortcut = event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
             (event.code === "Period" || event.key === "." || event.code === "Comma" || event.key === ",");
         if (path.includes(panel) && !isProfileCycleShortcut) return;
-        if (event.isComposing || (target instanceof HTMLElement &&
+        if (event.isComposing || (!isProfileCycleShortcut && target instanceof HTMLElement &&
             (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))) return;
 
         let action;
