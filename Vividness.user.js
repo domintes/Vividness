@@ -33,10 +33,20 @@ const CONTROL_CONFIG = [
 ];
 const BUILT_IN_PROFILES = {
     Default: { ...DEFAULT_SETTINGS },
-    "Vivid Cool": { ...DEFAULT_SETTINGS, contrast: 0, saturate: 75, temperature: -50 },
-    "Low Gamma": { ...DEFAULT_SETTINGS, contrast: 0, saturate: 50, gamma: 0.85 },
-    "High Contrast": { ...DEFAULT_SETTINGS, contrast: 35, saturate: 50, temperature: -50, gamma: 0.75 },
-    Grayscale: { ...DEFAULT_SETTINGS, contrast: 0, saturate: -100, temperature: -50, gamma: 1.00 }
+    Balanced: { ...DEFAULT_SETTINGS, contrast: -3, saturate: -5, temperature: 3 },
+    "Dim Viewing": { ...DEFAULT_SETTINGS, brightness: -15, contrast: -5, saturate: -8, temperature: 10 },
+    "Low Distraction": { ...DEFAULT_SETTINGS, brightness: -8, contrast: -10, saturate: -35, temperature: 8 },
+    "Soft Contrast": { ...DEFAULT_SETTINGS, contrast: -15, saturate: -8 },
+    "Lifted Shadows": { ...DEFAULT_SETTINGS, brightness: 5, contrast: -8, gamma: 0.9 },
+    "Deep Contrast": { ...DEFAULT_SETTINGS, contrast: 12, saturate: 4, gamma: 1.05 },
+    "Natural Color": { ...DEFAULT_SETTINGS, saturate: -10 },
+    "Vivid (Mild)": { ...DEFAULT_SETTINGS, contrast: 5, saturate: 20 },
+    "Warm Media": { ...DEFAULT_SETTINGS, saturate: -5, temperature: 25 },
+    "Cool Media": { ...DEFAULT_SETTINGS, saturate: -3, temperature: -20 },
+    "Vivid Cool": { ...DEFAULT_SETTINGS, saturate: 24, temperature: -15 },
+    "Low Gamma": { ...DEFAULT_SETTINGS, saturate: 12, gamma: 0.9 },
+    "High Contrast": { ...DEFAULT_SETTINGS, contrast: 15, saturate: 5, gamma: 1.05 },
+    Grayscale: { ...DEFAULT_SETTINGS, saturate: -100 }
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -717,7 +727,9 @@ function initialize() {
             togglePanel();
             return;
         }
-        if (path.includes(panel)) return;
+        const isProfileCycleShortcut = event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+            (event.code === "Period" || event.key === "." || event.code === "Comma" || event.key === ",");
+        if (path.includes(panel) && !isProfileCycleShortcut) return;
         if (event.isComposing || (target instanceof HTMLElement &&
             (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))) return;
 
