@@ -668,191 +668,38 @@
 			if (text) element.textContent = text;
 			return element;
 		};
-		const style = create("style", {}, `
-			: host  {
-				color - scheme: dark;
-				font: 13 px / 1.35 system - ui, sans - serif;
-				pointer - events: auto!important;
-			}
+		
+		// Vividness Styles in CSS
+		  const style = create("style", {}, `
+:host { color-scheme: dark; font: 13px/1.35 system-ui,sans-serif; pointer-events:auto!important; }
+* { box-sizing:border-box; }
+.panel { width:408px; max-width:calc(100vw - 32px); padding:14px; color:#f4f4f2; background:#202523; border:1px solid #59615c; border-radius:8px; box-shadow:0 8px 28px #0008; }
+header,.vividness-profiles-select-section,.profile-actions { display:flex; align-items:center; gap:8px; }
+header { justify-content:space-between; margin-bottom:12px; font-size:15px; font-weight:650; }
+button,select,input[type=number],input[type=text] { min-height:28px; color:inherit; background:#303733; border:1px solid #606963; border-radius:4px; font:inherit; }
+button { padding:4px 8px; cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+.vividness-close-button { font-size:18px; color:#ff5353b7; background:#ff53531a; border:1px solid #ff535338; transition:all .3s; }
+.vividness-close-button:hover { color:#ff5353e7; background:#ff535348; border-color:#ff53539c; }
+.control { display:grid; grid-template-columns:118px minmax(50px,1fr) 54px 28px; align-items:center; gap:8px; min-height:32px; }
+input[type=range] { width:100%; height:18px; appearance:none; background:transparent; margin:0; }
+input[type=range]::-webkit-slider-runnable-track { height:6px; background:var(--range-track); border-radius:999px; }
+input[type=range]::-moz-range-track { height:6px; background:var(--range-track); border-radius:999px; }
+input[type=range]::-webkit-slider-thumb { width:14px; height:14px; margin-top:-4px; appearance:none; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
+input[type=range]::-moz-range-thumb { width:14px; height:14px; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
+input[type=number] { width:54px; padding:3px 5px; }
+.reset { width:28px; padding:3px 0; }
+.vividness-checkbox-item { display:flex; align-items:center; gap:8px; padding:4px 0; margin:0; }
+.vividness-checkbox-item input { accent-color:#b6d47c; }
+.vividness-extended-limits-input { border-top:1px solid #4a524d; border-bottom:1px solid #4a524d; padding:12px 0; margin:12px 0; }
+.vividness-profiles-select-section { padding-top:4px; }
+select { min-width:0; flex:1; padding:3px 6px; }
+.profile-actions { margin-top:8px; }
+input[type=text] { min-width:0; flex:1; padding:4px 7px; }
+.vividness-checkbox-items-section { margin:12px 0; border-top:1px solid #4a524d; }
+@media(max-width:420px) { .panel { width:calc(100vw - 24px); } .control { grid-template-columns:102px minmax(40px,1fr) 54px 28px; gap:6px; } input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; } }
+`);
 
-			* {
-				box - sizing: border - box;
-			}
-
-			.panel  {
-				width: 408 px;
-				max - width: calc(100 vw - 32 px);
-				padding: 14 px;
-				color: #f4f4f2;
-				background: #202523;
-				border:1px solid # 59615 c;
-				border - radius: 8 px;
-				box - shadow: 0 8 px 28 px #0008;
-				}
-
-				header,.vividness-profiles-select-section,.profile-actions  {
-				display:flex;
-				align-items:center;
-				gap:8px;
-				}
-
-			header {
-				justify-content:space-between;
-				margin-bottom:12px;
-				font-size:15px;
-				font-weight:650;
-				}
-
-				button,select,input[type= number], input[type = text]  {
-				min - height: 28 px;
-				color: inherit;
-				background: #303733;
-				border:1px solid # 606963;
-				border - radius: 4 px;
-				font: inherit;
-			}
-
-			button  {
-			padding: 4 px 8 px;
-			cursor: pointer;
-			}
-
-			button: disabled  {
-			opacity: .45;
-			cursor: default;
-			}
-
-			.vividness - close - button  {
-				font - size: 18 px;
-				color: #ff5353b7;
-				background: #ff53531a;
-				border: 1 px solid #ff535338;
-				transition: all .3 s;
-				}
-
-			.vividness - close - button: hover  {
-				color: #ff5353e7;
-				background: #ff535348;
-				border - color: #ff53539c;
-				}
-
-			.control  {
-				display: grid;
-				grid - template - columns: 118 px minmax(50 px, 1 fr) 54 px 28 px;
-				align - items: center;
-				gap: 8 px;
-				min - height: 32 px;
-				}
-
-				input[type = range]  {
-				width: 100 % ;
-				height: 18 px;
-				appearance: none;
-				background: transparent;
-				margin: 0;
-			}
-
-			input[type = range]::-webkit - slider - runnable - track  {
-				height: 6 px;
-				background: var (--range - track);
-				border - radius: 999 px;
-				}
-
-			input[type = range]::-moz - range - track  {
-				height: 6 px;
-				background: var (--range - track);
-				border - radius: 999 px;
-				}
-
-			input[type = range]::-webkit - slider - thumb  {
-				width: 14 px;
-				height: 14 px;
-				margin - top: -4 px;
-				appearance: none;
-				background: #b6d47c;
-				border: 2 px solid #202523;
-				border-radius:50%;
-				}
-
-			input[type= range]::-moz - range - thumb  {
-				width: 14 px;
-				height: 14 px;
-				background: #b6d47c;
-				border: 2 px solid #202523;
-				border-radius:50%;
-				}
-
-				input[type= number]  {
-					width: 54 px;
-					padding: 3 px 5 px;
-					}
-
-				.reset  {
-					width: 28 px;
-					padding: 3 px 0;
-					}
-
-				.vividness - checkbox - item  {
-						display: flex;
-						align - items: center;
-						gap: 8 px;
-						padding: 4 px 0;
-						margin: 0;
-						}
-
-				.vividness - checkbox - item input  {
-					accent - color: #b6d47c;
-					}
-
-				.vividness - extended - limits - input  {
-					border - top: 1 px solid #4a524d;
-					border-bottom:1px solid # 4 a524d;
-					padding: 12 px 0;
-					margin: 12 px 0;
-					}
-
-				.vividness - profiles - select - section  {
-					padding - top: 4 px;
-					}
-
-				select  {
-				min - width: 0;
-				flex: 1;
-				padding: 3 px 6 px;
-				}
-
-			.profile - actions  {
-				margin - top: 8 px;
-			}
-
-				input[type = text]  {
-				min - width: 0;
-				flex: 1;
-				padding: 4 px 7 px;
-				}
-
-				.vividness - checkbox - items - section  {
-					margin: 12 px 0;
-					border - top: 1 px solid #4a524d;
-				}
-
-				@media(max-width:420px)  {
-				.panel  {
-					width:calc(100vw - 24px);
-				}
-
-				.control  {
-					grid-template-columns:102px minmax(40px,1fr) 54px 28px;
-					gap:6px;
-				}
-
-				input[type= number]::-webkit - inner - spin - button, input[type = number]::-webkit - outer - spin - button  {
-					appearance: none;
-					margin: 0;
-				}
-
-			}
-		`);
 		const section = create("section", {
 			class: "panel",
 			"aria-label": "Vividness controls"
