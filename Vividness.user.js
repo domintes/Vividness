@@ -16,6 +16,7 @@
 	const SETTINGS_VERSION = 3;
 	const NS = "http://www.w3.org/2000/svg";
 	const FILTER_ID = "vividness-filter";
+	const TEMPORARY_PROFILE = "__vividness-temporary-profile__";
 	const DEFAULT_SETTINGS = Object.freeze({
 		brightness: 0,
 		contrast: 0,
@@ -205,6 +206,8 @@
 	let keepQuality = true;
 	let customProfiles = Object.create(null);
 	let currentProfile = "Default";
+	let randomnessSettings = defaultRandomnessSettings();
+	const randomizationParameterRowRenderers = new Map();
 	let panel, panelContent, observer;
 	let panelOpen = false,
 		panelModal = false;
@@ -214,6 +217,98 @@
 	const media = new Set();
 	const roots = new Map();
 	const originalFilters = new WeakMap();
+
+	function defaultRandomnessSettings(extended = extendedLimits) {
+		return Object.fromEntries(CONTROL_CONFIG.map(({
+			key
+		}) => {
+			const {
+				min,
+				max
+			} = getControlLimits(key, extended);
+			return [key, {
+				enabled: true,
+				value: DEFAULT_SETTINGS[key],
+				ranges: [{
+					min,
+					max
+				}]
+			}];
+		}));
+	}
+
+	function normalizeRandomnessSettings(saved) {
+		const defaults = defaultRandomnessSettings();
+		if (!saved || typeof saved !== "object") return defaults;
+		for (const {
+				key,
+				step
+			}
+			of CONTROL_CONFIG) {
+			const source = saved[key];
+			if (!source || typeof source !== "object") continue;
+			const {
+				min,
+				max
+			} = getControlLimits(key);
+			const normalize = value => {
+				const number = Number(value);
+				if (!Number.isFinite(number)) return min;
+				const snapped = min + Math.round((number - min) / step) * step;
+				return Number(Math.min(max, Math.max(min, snapped)).toFixed(2));
+			};
+			const ranges = Array.isArray(source.ranges) ? source.ranges
+				.slice(0, 3).map(range => {
+					const first = normalize(range?.min);
+					const second = normalize(range?.max);
+					return {
+						min: Math.min(first, second),
+						max: Math.max(first, second)
+					};
+				}) : [];
+			defaults[key] = {
+				enabled: source.enabled !== false,
+				value: Math.min(max, Math.max(min, Number.isFinite(Number(
+					source.value)) ? Number(source.value) : DEFAULT_SETTINGS[
+					key])),
+				ranges: ranges.length ? ranges : defaults[key].ranges
+			};
+		}
+		return defaults;
+	}
+
+	function updateRandomnessLimits(previousExtended, nextExtended) {
+		for (const {
+				key,
+				step
+			}
+			of CONTROL_CONFIG) {
+			const previous = getControlLimits(key, previousExtended);
+			const next = getControlLimits(key, nextExtended);
+			const config = randomnessSettings[key];
+			config.ranges = config.ranges.map(range => {
+				const wasFullRange = range.min === previous.min &&
+					range.max === previous.max;
+				if (wasFullRange) return {
+					min: next.min,
+					max: next.max
+				};
+				const normalize = value => {
+					const clamped = Math.min(next.max, Math.max(next.min,
+						value));
+					return Number((next.min + Math.round((clamped - next
+						.min) / step) * step).toFixed(2));
+				};
+				const min = normalize(range.min);
+				const max = normalize(range.max);
+				return {
+					min: Math.min(min, max),
+					max: Math.max(min, max)
+				};
+			});
+			config.value = Math.min(next.max, Math.max(next.min, config.value));
+		}
+	}
 
 	function getControlLimits(key, extended = extendedLimits) {
 		const control = CONTROL_CONFIG.find(item => item.key === key);
@@ -263,11 +358,15 @@
 	function loadSavedState() {
 		try {
 			const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-			if (!saved || typeof saved !== "object") return;
+			if (!saved || typeof saved !== "object") {
+				randomnessSettings = defaultRandomnessSettings();
+				return;
+			}
 			extendedLimits = saved.extendedLimits === true;
 			compatibilityMode = saved.compatibilityMode === true;
 			workOnImages = saved.workOnImages !== false;
 			keepQuality = saved.keepQuality !== false;
+			randomnessSettings = normalizeRandomnessSettings(saved.randomnessSettings);
 			const source = saved.customProfiles ?? saved.profiles ?? {};
 			for (const [name, profile] of Object.entries(source)) {
 				if (!name || name === "Default" || !profile ||
@@ -312,7 +411,8 @@
 				compatibilityMode,
 				workOnImages,
 				extendedLimits,
-				keepQuality
+				keepQuality,
+				randomnessSettings
 			}));
 		} catch (error) {
 			/* Storage may be unavailable. */ }
@@ -597,20 +697,67 @@
 		for (const [name, profile] of Object.entries(allProfiles())) {
 			const option = document.createElement("option");
 			option.value = name;
-			option.textContent =
-				`${name} ┃ ${CONTROL_CONFIG.map(({ key, symbol }) => `
-			$ {
-				symbol
-			}∶
-			$ {
-				formatSettingValue(key, profile[key])
-			}
-			`).join(" │")}`;
+			option.textContent = `${name} ┃ ${CONTROL_CONFIG.map(({ key, symbol }) => `${symbol}∶${formatSettingValue(key, profile[key])}`).join(" │")}`;
+			select.append(option);
+		}
+		if (currentProfile === TEMPORARY_PROFILE) {
+			const option = document.createElement("option");
+			option.value = TEMPORARY_PROFILE;
+			option.textContent = "Temporary Profile (not saved)";
 			select.append(option);
 		}
 		select.value = currentProfile;
 		find("vividness-delete-profile")
 			.disabled = !Object.hasOwn(customProfiles, currentProfile);
+	}
+
+	function randomValueFor(key) {
+		const control = CONTROL_CONFIG.find(item => item.key === key);
+		const ranges = randomnessSettings[key].ranges.slice()
+			.sort((left, right) => left.min - right.min);
+		const merged = [];
+		for (const range of ranges) {
+			const previous = merged[merged.length - 1];
+			if (previous && range.min <= previous.max + control.step) {
+				previous.max = Math.max(previous.max, range.max);
+			} else {
+				merged.push({
+					...range
+				});
+			}
+		}
+		const counts = merged.map(range => Math.floor((range.max -
+			range.min) / control.step + 1e-7) + 1);
+		let choice = Math.floor(Math.random() * counts.reduce((sum,
+			count) => sum + count, 0));
+		for (let index = 0; index < merged.length; index++) {
+			if (choice < counts[index]) return Number((merged[index].min +
+				choice * control.step).toFixed(2));
+			choice -= counts[index];
+		}
+		return merged[0].min;
+	}
+
+	function randomizeTemporaryProfile() {
+		const randomized = {};
+		for (const {
+				key
+			}
+			of CONTROL_CONFIG) {
+			const randomization = randomnessSettings[key];
+			randomized[key] = randomization.enabled ? randomValueFor(key) :
+				randomization.value;
+		}
+		settings = clampSettings(randomized);
+		currentProfile = TEMPORARY_PROFILE;
+		updateControlValues();
+		updateProfileOptions();
+		scheduleRender();
+		saveState();
+	}
+
+	function updateRandomnessControls() {
+		for (const render of randomizationParameterRowRenderers.values()) render();
 	}
 
 	function loadProfile(name) {
@@ -626,7 +773,8 @@
 
 	function saveProfile() {
 		const input = find("vividness-profile-name");
-		const name = input.value.trim() || currentProfile;
+		const name = input.value.trim() || (currentProfile ===
+			TEMPORARY_PROFILE ? "Temporary Profile" : currentProfile);
 		if (Object.hasOwn(BUILT_IN_PROFILES, name)) {
 			input.setCustomValidity(
 				"Choose a name other than a built-in profile.");
@@ -668,43 +816,72 @@
 			if (text) element.textContent = text;
 			return element;
 		};
-		
-		// Vividness Styles in CSS
-		  const style = create("style", {}, `
-:host { color-scheme: dark; font: 13px/1.35 system-ui,sans-serif; pointer-events:auto!important; }
+		const style = create("style", {}, `
+:host { color-scheme:dark; font:13px/1.35 system-ui,sans-serif; pointer-events:auto!important; }
 * { box-sizing:border-box; }
-.panel { width:408px; max-width:calc(100vw - 32px); padding:14px; color:#f4f4f2; background:#202523; border:1px solid #59615c; border-radius:8px; box-shadow:0 8px 28px #0008; }
-header,.vividness-profiles-select-section,.profile-actions { display:flex; align-items:center; gap:8px; }
+.panel { width:430px; max-width:calc(100vw - 32px); max-height:calc(100vh - 40px); overflow:auto; padding:14px; color:#f4f4f2; background:#202523; border:1px solid #59615c; border-radius:8px; box-shadow:0 8px 28px #0008; }
+header,.profile-row,.profile-actions { display:flex; align-items:center; gap:8px; }
 header { justify-content:space-between; margin-bottom:12px; font-size:15px; font-weight:650; }
 button,select,input[type=number],input[type=text] { min-height:28px; color:inherit; background:#303733; border:1px solid #606963; border-radius:4px; font:inherit; }
 button { padding:4px 8px; cursor:pointer; }
 button:disabled { opacity:.45; cursor:default; }
 .vividness-close-button { font-size:18px; color:#ff5353b7; background:#ff53531a; border:1px solid #ff535338; transition:all .3s; }
 .vividness-close-button:hover { color:#ff5353e7; background:#ff535348; border-color:#ff53539c; }
+.vividness-section { border-top:1px solid #4a524d; border-bottom:1px solid #4a524d; margin:10px 0; padding:0 0 8px; }
+.section-heading { margin:0; }
+.section-toggle { display:flex; align-items:center; width:100%; gap:7px; padding:7px 0; border:0; background:transparent; font-weight:650; text-align:left; }
+.section-arrow { color:#b6d47c; }
+.section-title { flex:1; }
 .control { display:grid; grid-template-columns:118px minmax(50px,1fr) 54px 28px; align-items:center; gap:8px; min-height:32px; }
 input[type=range] { width:100%; height:18px; appearance:none; background:transparent; margin:0; }
-input[type=range]::-webkit-slider-runnable-track { height:6px; background:var(--range-track); border-radius:999px; }
-input[type=range]::-moz-range-track { height:6px; background:var(--range-track); border-radius:999px; }
+.control input[type=range]::-webkit-slider-runnable-track { height:6px; background:var(--range-track); border-radius:999px; }
+.control input[type=range]::-moz-range-track { height:6px; background:var(--range-track); border-radius:999px; }
 input[type=range]::-webkit-slider-thumb { width:14px; height:14px; margin-top:-4px; appearance:none; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
 input[type=range]::-moz-range-thumb { width:14px; height:14px; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
 input[type=number] { width:54px; padding:3px 5px; }
 .reset { width:28px; padding:3px 0; }
 .vividness-checkbox-item { display:flex; align-items:center; gap:8px; padding:4px 0; margin:0; }
-.vividness-checkbox-item input { accent-color:#b6d47c; }
-.vividness-extended-limits-input { border-top:1px solid #4a524d; border-bottom:1px solid #4a524d; padding:12px 0; margin:12px 0; }
-.vividness-profiles-select-section { padding-top:4px; }
+.vividness-checkbox-item input,.vividness-randomizer-toggle-label input { accent-color:#b6d47c; }
+.vividness-checkbox-items-section { margin:0; }
+.profile-label { display:block; margin:0 0 4px; font-size:11px; color:#b9c2bc; }
+.profile-row { padding-bottom:7px; }
 select { min-width:0; flex:1; padding:3px 6px; }
-.profile-actions { margin-top:8px; }
-input[type=text] { min-width:0; flex:1; padding:4px 7px; }
-.vividness-checkbox-items-section { margin:12px 0; border-top:1px solid #4a524d; }
-@media(max-width:420px) { .panel { width:calc(100vw - 24px); } .control { grid-template-columns:102px minmax(40px,1fr) 54px 28px; gap:6px; } input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; } }
+.profile-actions { margin-top:2px; }
+.profile-actions input[type=text] { min-width:0; flex:1; padding:4px 7px; }
+.vividness-randomizer-generate-button { width:100%; margin:0 0 8px; font-weight:650; }
+.vividness-randomizer-parameter-row { display:grid; grid-template-columns:22px 82px minmax(0,1fr) 28px 28px; align-items:start; gap:6px; padding:5px 0; border-top:1px solid #343c37; }
+.vividness-randomizer-toggle-label { display:flex; justify-content:center; padding-top:5px; }
+.vividness-randomizer-parameter-label { padding-top:5px; }
+.vividness-randomizer-range-controls { min-width:0; }
+.vividness-randomizer-interval-row { display:grid; grid-template-columns:42px minmax(34px,1fr) 42px 22px; align-items:center; gap:3px; min-height:30px; }
+.vividness-randomizer-interval-row input[type=number] { width:42px; min-height:25px; padding:2px 3px; text-align:center; font-size:11px; }
+.vividness-randomizer-interval-track { position:relative; height:22px; min-width:0; --range-color:#69a982; }
+.vividness-randomizer-interval-track::before { content:""; position:absolute; top:8px; left:var(--range-start,0%); width:var(--range-size,100%); height:6px; border-radius:999px; background:var(--range-color); opacity:.8; }
+.vividness-randomizer-interval-track input[type=range] { position:absolute; inset:2px 0 auto; z-index:2; height:18px; pointer-events:none; }
+.vividness-randomizer-interval-track input[type=range]::-webkit-slider-runnable-track { height:6px; background:transparent; }
+.vividness-randomizer-interval-track input[type=range]::-moz-range-track { height:6px; background:transparent; }
+.vividness-randomizer-interval-track input[type=range]::-webkit-slider-thumb { pointer-events:auto; background:var(--range-color); }
+.vividness-randomizer-interval-track input[type=range]::-moz-range-thumb { pointer-events:auto; background:var(--range-color); }
+.vividness-randomizer-interval-track .vividness-randomizer-range-minimum { z-index:3; }
+.vividness-randomizer-remove-range-button,.vividness-randomizer-add-range-button,.vividness-randomizer-reset-button { min-width:22px; width:22px; padding:2px 0; }
+.vividness-randomizer-add-range-button { margin-top:2px; }
+.vividness-randomizer-fixed-value-controls { display:flex; align-items:center; gap:5px; min-width:0; }
+.vividness-randomizer-fixed-value-controls input[type=range] { flex:1; --range-track:#62836e; }
+.vividness-randomizer-fixed-value-controls input[type=range]::-webkit-slider-runnable-track { height:6px; background:#62836e; border-radius:999px; }
+.vividness-randomizer-fixed-value-controls input[type=range]::-moz-range-track { height:6px; background:#62836e; border-radius:999px; }
+.vividness-randomizer-fixed-value-controls input[type=range]::-webkit-slider-thumb,.vividness-randomizer-fixed-value-controls input[type=range]::-moz-range-thumb { background:#62836e; }
+.vividness-randomizer-fixed-value-controls input[type=number] { width:48px; }
+.vividness-randomizer-parameter-row-disabled .vividness-randomizer-parameter-label { color:#9ca8a0; }
+@media(max-width:450px) { .panel { width:calc(100vw - 24px); } .control { grid-template-columns:102px minmax(40px,1fr) 54px 28px; gap:6px; } .vividness-randomizer-parameter-row { grid-template-columns:20px 72px minmax(0,1fr) 22px 22px; gap:4px; } .vividness-randomizer-interval-row { grid-template-columns:38px minmax(25px,1fr) 38px 20px; gap:2px; } .vividness-randomizer-interval-row input[type=number] { width:38px; font-size:10px; } input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; } }
 `);
 
 		const section = create("section", {
 			class: "panel",
 			"aria-label": "Vividness controls"
 		});
-		const header = create("header");
+		const header = create("header", {
+			class: "panel-header"
+		});
 		const close = create("button", {
 			class: "vividness-close-button",
 			id: "vividness-close",
@@ -714,6 +891,47 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 		}, "✗");
 		header.append(create("span", {}, "Vividness"), close);
 		section.append(header);
+		const makeCollapsibleSection = (title, id, expanded = true) => {
+			const container = create("section", {
+				class: "vividness-section"
+			});
+			const heading = create("h3", {
+				class: "section-heading"
+			});
+			const toggle = create("button", {
+				class: "section-toggle",
+				type: "button",
+				"aria-expanded": String(expanded),
+				"aria-controls": `${id}-content`
+			});
+			const leftArrow = create("span", {
+				class: "section-arrow",
+				"aria-hidden": "true"
+			}, expanded ? "▼" : "▲");
+			const titleText = create("span", {
+				class: "section-title"
+			}, title);
+			const rightArrow = create("span", {
+				class: "section-arrow",
+				"aria-hidden": "true"
+			}, expanded ? "▼" : "▲");
+			toggle.append(leftArrow, titleText, rightArrow);
+			heading.append(toggle);
+			const body = create("div", {
+				class: "section-content",
+				id: `${id}-content`
+			});
+			body.hidden = !expanded;
+			toggle.addEventListener("click", () => {
+				body.hidden = !body.hidden;
+				toggle.setAttribute("aria-expanded", String(!body.hidden));
+				leftArrow.textContent = body.hidden ? "▲" : "▼";
+				rightArrow.textContent = body.hidden ? "▲" : "▼";
+			});
+			container.append(heading, body);
+			section.append(container);
+			return body;
+		};
 		const checkbox = (id, label, checked, change, extraClass = "",
 			title = "") => {
 			const wrapper = create("label", {
@@ -730,14 +948,7 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 			wrapper.append(input, create("span", {}, label));
 			return wrapper;
 		};
-		section.append(checkbox("vividness-extended-limits",
-			"Extended Limits", extendedLimits, value => {
-				extendedLimits = value;
-				settings = clampSettings(settings);
-				updateControlValues();
-				scheduleRender();
-				saveState();
-			}, "vividness-extended-limits-input"));
+
 		const rows = create("div", {
 			class: "vividness-parameters-range-section"
 		});
@@ -807,7 +1018,291 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 			}, `${symbol} ${label}`), range, number, reset);
 			rows.append(row);
 		}
-		section.append(rows);
+		makeCollapsibleSection("Vividness Parameters",
+			"vividness-parameters").append(rows);
+
+		const randomnessSettingsBody = makeCollapsibleSection("Randomness Settings",
+			"vividness-randomness", false);
+		const generateTemporaryProfileButton = create("button", {
+			class: "vividness-randomizer-generate-button",
+			id: "vividness-randomize",
+			type: "button",
+			title: "Generate a temporary profile (Alt+M)"
+		}, "🎲 Randomize (Alt+M)");
+		generateTemporaryProfileButton.addEventListener("click",
+			randomizeTemporaryProfile);
+		randomnessSettingsBody.append(generateTemporaryProfileButton);
+		for (const {
+				key,
+				symbol,
+				label,
+				step
+			}
+			of CONTROL_CONFIG) {
+			const randomizerParameterRow = create("div", {
+				class: "vividness-randomizer-parameter-row"
+			});
+			const randomizationToggleLabel = create("label", {
+				class: "vividness-randomizer-toggle-label",
+				title: `Include ${label} in randomization`
+			});
+			const randomizationToggle = create("input", {
+				type: "checkbox",
+				"aria-label": `Randomize ${label}`
+			});
+			randomizationToggle.checked = randomnessSettings[key].enabled;
+			randomizationToggleLabel.append(randomizationToggle);
+			const parameterLabel = create("span", {
+				class: "vividness-randomizer-parameter-label"
+			}, `${symbol} ${label}`);
+			const randomizationRangeControls = create("div", {
+				class: "vividness-randomizer-range-controls"
+			});
+			const addRangeButton = create("button", {
+				class: "vividness-randomizer-add-range-button",
+				type: "button",
+				title: `Add another interval for ${label}`,
+				"aria-label": `Add another interval for ${label}`
+			}, "+");
+			const resetRandomizationButton = create("button", {
+				class: "vividness-randomizer-reset-button",
+				type: "button",
+				title: `Reset ${label} randomness to its default range`,
+				"aria-label": `Reset ${label} randomness to its default range`
+			}, "⭯");
+			const getRandomizationLimits = () => getControlLimits(key);
+			const normalizeRandomizationValue = value => {
+				const limits = getRandomizationLimits();
+				const numericValue = Number(value);
+				if (!Number.isFinite(numericValue)) return limits.min;
+				const snappedValue = limits.min + Math.round((numericValue - limits
+					.min) / step) * step;
+				return Number(Math.min(limits.max, Math.max(limits.min,
+					snappedValue)).toFixed(2));
+			};
+			const renderRandomizationParameterRow = () => {
+				const parameterRandomization = randomnessSettings[key];
+				const limits = getRandomizationLimits();
+				randomizerParameterRow.classList.toggle(
+					"vividness-randomizer-parameter-row-disabled",
+					!parameterRandomization.enabled);
+				randomizationToggle.checked = parameterRandomization.enabled;
+				randomizationRangeControls.replaceChildren();
+				if (parameterRandomization.enabled) {
+					parameterRandomization.ranges.forEach((range, index) => {
+						const intervalRow = create("div", {
+							class: "vividness-randomizer-interval-row"
+						});
+						const minimumValueInput = create("input", {
+							type: "number",
+							min: limits.min,
+							max: limits.max,
+							step,
+							"aria-label": `${label} range ${index + 1} minimum`
+						});
+						const maximumValueInput = create("input", {
+							type: "number",
+							min: limits.min,
+							max: limits.max,
+							step,
+							"aria-label": `${label} range ${index + 1} maximum`
+						});
+						const intervalTrack = create("div", {
+							class: "vividness-randomizer-interval-track"
+						});
+						const intervalColor = ["#69a982", "#73a9c2", "#c29373"][index];
+						intervalTrack.style.setProperty("--range-color", intervalColor);
+						const minimumRangeInput = create("input", {
+							type: "range",
+							min: limits.min,
+							max: limits.max,
+							step,
+							class: "vividness-randomizer-range-minimum",
+							"aria-label": `${label} range ${index + 1} minimum`
+						});
+						const maximumRangeInput = create("input", {
+							type: "range",
+							min: limits.min,
+							max: limits.max,
+							step,
+							class: "vividness-randomizer-range-maximum",
+							"aria-label": `${label} range ${index + 1} maximum`
+						});
+						const syncIntervalInputs = () => {
+							minimumRangeInput.value = range.min;
+							maximumRangeInput.value = range.max;
+							minimumValueInput.value = formatSettingValue(key,
+								range.min);
+							maximumValueInput.value = formatSettingValue(key,
+								range.max);
+							const limitSpan = limits.max - limits.min || 1;
+							intervalTrack.style.setProperty("--range-start",
+								`${(range.min - limits.min) / limitSpan * 100}%`);
+							intervalTrack.style.setProperty("--range-size",
+								`${(range.max - range.min) / limitSpan * 100}%`);
+						};
+						const updateRangeEndpoint = (isMinimumEndpoint,
+							endpointValue) => {
+							if (endpointValue === "" || !Number.isFinite(Number(
+									endpointValue))) return;
+							const nextValue = normalizeRandomizationValue(endpointValue);
+							if (isMinimumEndpoint) range.min = nextValue;
+							else range.max = nextValue;
+							if (range.min > range.max) [range.min, range
+								.max] = [range.max, range.min];
+							syncIntervalInputs();
+							scheduleSave();
+						};
+						minimumRangeInput.addEventListener("input", () =>
+							updateRangeEndpoint(true, minimumRangeInput.value));
+						maximumRangeInput.addEventListener("input", () =>
+							updateRangeEndpoint(false, maximumRangeInput.value));
+						minimumValueInput.addEventListener("input", () =>
+							updateRangeEndpoint(true, minimumValueInput.value));
+						maximumValueInput.addEventListener("input", () =>
+							updateRangeEndpoint(false, maximumValueInput.value));
+						for (const endpointInput of [minimumValueInput,
+								maximumValueInput])
+							endpointInput.addEventListener("change", () => {
+								updateRangeEndpoint(endpointInput ===
+									minimumValueInput, endpointInput.value);
+								endpointInput.value = formatSettingValue(key,
+									endpointInput === minimumValueInput ? range.min :
+									range.max);
+							});
+						syncIntervalInputs();
+						intervalTrack.append(minimumRangeInput, maximumRangeInput);
+						intervalRow.append(minimumValueInput, intervalTrack,
+							maximumValueInput);
+						if (index > 0) {
+							const removeRangeButton = create("button", {
+								class: "vividness-randomizer-remove-range-button",
+								type: "button",
+								title: `Remove ${label} range ${index + 1}`,
+								"aria-label": `Remove ${label} range ${index + 1}`
+							}, "−");
+							removeRangeButton.addEventListener("click", () => {
+								parameterRandomization.ranges.splice(index, 1);
+								renderRandomizationParameterRow();
+								scheduleSave();
+							});
+							intervalRow.append(removeRangeButton);
+						} else {
+							intervalRow.append(create("span"));
+						}
+						randomizationRangeControls.append(intervalRow);
+					});
+					addRangeButton.disabled = parameterRandomization.ranges.length >= 3;
+					addRangeButton.title = parameterRandomization.ranges.length >= 3 ?
+						"Maximum of 3 ranges" :
+						`Add range ${parameterRandomization.ranges.length + 1} for ${label}`;
+				} else {
+					const fixedValueControls = create("div", {
+						class: "vividness-randomizer-fixed-value-controls"
+					});
+					const fixedValueSlider = create("input", {
+						type: "range",
+						min: limits.min,
+						max: limits.max,
+						step,
+						"aria-label": `Fixed ${label} value`
+					});
+					fixedValueSlider.style.setProperty("--range-track", "#62836e");
+					const fixedValueInput = create("input", {
+						type: "number",
+						min: limits.min,
+						max: limits.max,
+						step,
+						"aria-label": `Fixed ${label} value`
+					});
+					fixedValueSlider.value = parameterRandomization.value;
+					fixedValueInput.value = formatSettingValue(key,
+						parameterRandomization.value);
+					const setFixedRandomizationValue = nextValue => {
+						if (nextValue === "" || !Number.isFinite(Number(nextValue)))
+							return;
+						parameterRandomization.value =
+							normalizeRandomizationValue(nextValue);
+						fixedValueSlider.value = parameterRandomization.value;
+						fixedValueInput.value = formatSettingValue(key,
+							parameterRandomization.value);
+						scheduleSave();
+					};
+					fixedValueSlider.addEventListener("input", () =>
+						setFixedRandomizationValue(fixedValueSlider.value));
+					fixedValueInput.addEventListener("input", () =>
+						setFixedRandomizationValue(fixedValueInput.value));
+					fixedValueInput.addEventListener("change", () =>
+						setFixedRandomizationValue(fixedValueInput.value));
+					fixedValueControls.append(fixedValueSlider, fixedValueInput);
+					randomizationRangeControls.append(fixedValueControls);
+					addRangeButton.disabled = true;
+				}
+			};
+			randomizationToggle.addEventListener("change", () => {
+				randomnessSettings[key].enabled = randomizationToggle.checked;
+				renderRandomizationParameterRow();
+				scheduleSave();
+			});
+			addRangeButton.addEventListener("click", () => {
+				const parameterRandomization = randomnessSettings[key];
+				if (parameterRandomization.ranges.length >= 3) return;
+				const limits = getRandomizationLimits();
+				const midpoint = normalizeRandomizationValue((limits.min +
+					limits.max) / 2);
+				parameterRandomization.ranges.push({
+					min: midpoint,
+					max: midpoint
+				});
+				renderRandomizationParameterRow();
+				scheduleSave();
+			});
+			resetRandomizationButton.addEventListener("click", () => {
+				const defaultMin = key === "gamma" ? 0.75 : -25;
+				const defaultMax = key === "gamma" ? 1.25 : 25;
+				randomnessSettings[key] = {
+					enabled: true,
+					value: DEFAULT_SETTINGS[key],
+					ranges: [{
+						min: normalizeRandomizationValue(defaultMin),
+						max: normalizeRandomizationValue(defaultMax)
+					}]
+				};
+				renderRandomizationParameterRow();
+				scheduleSave();
+			});
+			randomizerParameterRow.append(randomizationToggleLabel,
+				parameterLabel, randomizationRangeControls, addRangeButton,
+				resetRandomizationButton);
+			randomnessSettingsBody.append(randomizerParameterRow);
+			randomizationParameterRowRenderers.set(key,
+				renderRandomizationParameterRow);
+			renderRandomizationParameterRow();
+		}
+
+		const profileBody = makeCollapsibleSection("Vividness Profiles",
+			"vividness-current-profile");
+		profileBody.append(create("label", {
+			class: "profile-label",
+			for: "vividness-profile"
+		}, "Current Active Profile"));
+		const profileRow = create("div", {
+			class: "profile-row"
+		});
+		const select = create("select", {
+			id: "vividness-profile",
+			"aria-label": "Profile"
+		});
+		const remove = create("button", {
+			id: "vividness-delete-profile",
+			type: "button",
+			title: "Delete profile"
+		}, "Delete");
+		select.addEventListener("change", () => loadProfile(select.value));
+		remove.addEventListener("click", deleteProfile);
+		profileRow.append(select, remove);
+		profileBody.append(profileRow);
+
 		const checks = create("div", {
 			class: "vividness-checkbox-items-section"
 		});
@@ -833,31 +1328,38 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 			}, "vividness-keep-quality-input",
 			"Experimental mild spatial smoothing to reduce visible artifacts; may soften detail."
 			));
-		section.append(checks);
-		const profileRow = create("div", {
-			class: "vividness-profiles-select-section"
-		});
-		const select = create("select", {
-			id: "vividness-profile",
-			"aria-label": "Profile"
-		});
-		const remove = create("button", {
-			id: "vividness-delete-profile",
-			type: "button",
-			title: "Delete profile"
-		}, "Delete");
-		select.addEventListener("change", () => loadProfile(select.value));
-		remove.addEventListener("click", deleteProfile);
-		profileRow.append(select, remove);
+		makeCollapsibleSection("Vividness Options",
+			"vividness-options").append(checks);
+
+		const settingsBody = makeCollapsibleSection("Vividness Settings",
+			"vividness-settings");
+		settingsBody.append(checkbox("vividness-extended-limits",
+			"Extended Limits", extendedLimits, value => {
+				const previousExtended = extendedLimits;
+				extendedLimits = value;
+				updateRandomnessLimits(previousExtended, value);
+				settings = clampSettings(settings);
+				updateControlValues();
+				updateRandomnessControls();
+				scheduleRender();
+				saveState();
+			}, "vividness-extended-limits-input"));
+
+		const profileActionsBody = makeCollapsibleSection(
+			"Add New User Profile", "vividness-add-user-profile");
 		const actions = create("div", {
 			class: "profile-actions"
 		});
+		const nameLabel = create("label", {
+			class: "profile-label",
+			for: "vividness-profile-name"
+		}, "New Profile Name");
 		const name = create("input", {
 			id: "vividness-profile-name",
 			type: "text",
 			maxlength: 40,
-			placeholder: "Profile name",
-			"aria-label": "Profile name"
+			placeholder: "New Profile Name",
+			"aria-label": "New Profile Name"
 		});
 		const save = create("button", {
 			id: "vividness-save-profile",
@@ -866,7 +1368,7 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 		name.addEventListener("input", () => name.setCustomValidity(""));
 		save.addEventListener("click", saveProfile);
 		actions.append(name, save);
-		section.append(profileRow, actions);
+		profileActionsBody.append(nameLabel, actions);
 		panelContent.append(style, section);
 		panel.append(host);
 		document.head.append(create("style", {},
@@ -942,10 +1444,18 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 		document.addEventListener("webkitfullscreenchange",
 			updatePanelVisibility);
 		window.addEventListener("pagehide", saveState);
+		for (const type of ["keydown", "keypress", "keyup"]) {
+			window.addEventListener(type, event => {
+				if (event.composedPath().includes(find(
+						"vividness-profile-name")))
+					event.stopImmediatePropagation();
+			}, true);
+		}
 		window.addEventListener("keydown", event => {
 			if (event.isComposing || event.repeat) return;
 			const path = event.composedPath();
 			const target = path[0];
+			if (target === find("vividness-profile-name")) return;
 			const plain = !event.altKey && !event.shiftKey && !event
 				.ctrlKey && !event.metaKey;
 			const alt = event.altKey && !event.shiftKey && !event
@@ -953,6 +1463,8 @@ input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 			let action;
 			if ((plain && event.code === "F8") || (alt && event
 					.code === "Slash")) action = togglePanel;
+			else if (alt && event.code === "KeyM") action =
+				randomizeTemporaryProfile;
 			else if (alt && event.code === "Period") action = () =>
 				cycleProfile(-1);
 			else if (alt && event.code === "Comma") action = () =>
