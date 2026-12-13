@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name Vividness (Testo 1.4.1)
+// @name Vividness (Testo 1.5.0)
 // @author Domintes
 // @namespace https://github.com/Domintes
 // @icon https://i.ibb.co/0yMPW52Q/icon-64.png
-// @version 1.4.1
+// @version 1.5.0
 // @license MIT
 // @match *://*/*
 // @grant none
@@ -13,16 +13,16 @@
 (function () {
 	"use strict";
 	const STORAGE_KEY = "vividness-settings-v1";
-	const SETTINGS_VERSION = 3;
+	const SETTINGS_VERSION = 4;
 	const NS = "http://www.w3.org/2000/svg";
 	const FILTER_ID = "vividness-filter";
 	const TEMPORARY_PROFILE = "__vividness-temporary-profile__";
 	const DEFAULT_SETTINGS = Object.freeze({
-		brightness: 0,
-		contrast: 0,
-		saturate: 0,
-		temperature: 0,
-		sharpness: 0,
+		brightness: 1,
+		contrast: 1,
+		saturate: 1,
+		temperature: 1,
+		sharpness: 1,
 		gamma: 1
 	});
 	const QUALITY_CONFIG = Object.freeze({
@@ -34,69 +34,64 @@
 			key: "brightness",
 			symbol: "☀",
 			label: "Brightness",
-			step: 1,
-			min: -100,
-			max: 100,
-			extendedMin: -100,
-			extendedMax: 500
+			steps: { off: 0.01, on: 0.05, ultimate: 0.01 },
+			limits: { off: [0, 2], on: [0, 10], ultimate: [0, 255] },
+			randomRange: [0.75, 1.25]
 		},
 		{
 			key: "contrast",
 			symbol: "◑",
 			label: "Contrast",
-			step: 1,
-			min: -100,
-			max: 100,
-			extendedMin: -100,
-			extendedMax: 500
+			steps: { off: 0.01, on: 0.05, ultimate: 0.01 },
+			limits: { off: [0, 2], on: [0, 10], ultimate: [0, 100] },
+			randomRange: [0.8, 1.2]
 		},
 		{
 			key: "saturate",
 			symbol: "🎨︎",
 			label: "Saturation",
-			step: 1,
-			min: -100,
-			max: 100,
-			extendedMin: -100,
-			extendedMax: 500
+			steps: { off: 0.01, on: 0.05, ultimate: 0.01 },
+			limits: { off: [0, 2], on: [0, 10], ultimate: [0, 50] },
+			randomRange: [0.75, 1.25]
 		},
 		{
 			key: "temperature",
 			symbol: "🌡︎",
-			label: "Temperature",
-			step: 1,
-			min: -100,
-			max: 100,
-			extendedMin: -500,
-			extendedMax: 500
+			label: "Color Temperature",
+			steps: { off: 0.01, on: 0.05, ultimate: 0.01 },
+			limits: { off: [0.5, 1.5], on: [0, 5], ultimate: [0, 50] },
+			randomRange: [0.9, 1.1]
 		},
 		{
 			key: "gamma",
 			symbol: "☣︎",
 			label: "Gamma",
-			step: 0.01,
-			min: 0.01,
-			max: 3,
-			extendedMin: 0.01,
-			extendedMax: 10
+			steps: { off: 0.01, on: 0.01, ultimate: 0.0001 },
+			limits: { off: [0.1, 3], on: [0.01, 10], ultimate: [0.0001, 100] },
+			randomRange: [0.85, 1.15]
 		},
 		{
 			key: "sharpness",
 			symbol: "⛆",
 			label: "Sharpness",
-			step: 1,
-			min: -100,
-			max: 100,
-			extendedMin: -500,
-			extendedMax: 500
+			steps: { off: 0.05, on: 0.1, ultimate: 0.1 },
+			limits: { off: [0, 2], on: [-5, 10], ultimate: [-50, 50] },
+			randomRange: [0.75, 1.25]
 		}
     ];
 	const preset = overrides => Object.freeze({
 		...DEFAULT_SETTINGS,
-		...overrides
+		brightness: 1 + (overrides.brightness ?? 0) / 100,
+		contrast: 1 + (overrides.contrast ?? 0) / 100,
+		saturate: 1 + (overrides.saturate ?? 0) / 100,
+		temperature: 1 + (overrides.temperature ?? 0) / 500,
+		sharpness: 1 + (overrides.sharpness ?? 0) / 100,
+		...Object.fromEntries(Object.entries(overrides).filter(([key]) =>
+			!["brightness", "contrast", "saturate", "temperature",
+				"sharpness"].includes(key)))
 	});
 	const BUILT_IN_PROFILES = Object.freeze({
-		Default: preset({}),
+		Defaultness: preset({}),
 		"Shadow Recovery": preset({
 			gamma: 0.80
 		}),
@@ -202,10 +197,10 @@
 	};
 	let compatibilityMode = false;
 	let workOnImages = true;
-	let extendedLimits = false;
+	let limitMode = "off";
 	let keepQuality = true;
 	let customProfiles = Object.create(null);
-	let currentProfile = "Default";
+	let currentProfile = "Defaultness";
 	let randomnessSettings = defaultRandomnessSettings();
 	const randomizationParameterRowRenderers = new Map();
 	let panel, panelContent, observer;
@@ -218,45 +213,36 @@
 	const roots = new Map();
 	const originalFilters = new WeakMap();
 
-	function defaultRandomnessSettings(extended = extendedLimits) {
+	function defaultRandomnessSettings(mode = limitMode) {
 		return Object.fromEntries(CONTROL_CONFIG.map(({
 			key
 		}) => {
-			const {
-				min,
-				max
-			} = getControlLimits(key, extended);
+			const [minimum, maximum] = CONTROL_CONFIG.find(item => item.key ===
+				key).randomRange;
 			return [key, {
 				enabled: true,
 				value: DEFAULT_SETTINGS[key],
 				ranges: [{
-					min,
-					max
+					min: normalizeControlValue(key, minimum, mode),
+					max: normalizeControlValue(key, maximum, mode)
 				}]
 			}];
 		}));
 	}
 
-	function normalizeRandomnessSettings(saved) {
-		const defaults = defaultRandomnessSettings();
+	function normalizeRandomnessSettings(saved, mode = limitMode,
+		previousVersion = SETTINGS_VERSION) {
+		const defaults = defaultRandomnessSettings(mode);
 		if (!saved || typeof saved !== "object") return defaults;
 		for (const {
-				key,
-				step
+			key
 			}
 			of CONTROL_CONFIG) {
 			const source = saved[key];
 			if (!source || typeof source !== "object") continue;
-			const {
-				min,
-				max
-			} = getControlLimits(key);
-			const normalize = value => {
-				const number = Number(value);
-				if (!Number.isFinite(number)) return min;
-				const snapped = min + Math.round((number - min) / step) * step;
-				return Number(Math.min(max, Math.max(min, snapped)).toFixed(2));
-			};
+			const normalize = value => normalizeControlValue(key,
+				previousVersion < SETTINGS_VERSION ? migrateOldValue(key,
+					value, previousVersion) : value, mode);
 			const ranges = Array.isArray(source.ranges) ? source.ranges
 				.slice(0, 3).map(range => {
 					const first = normalize(range?.min);
@@ -268,72 +254,63 @@
 				}) : [];
 			defaults[key] = {
 				enabled: source.enabled !== false,
-				value: Math.min(max, Math.max(min, Number.isFinite(Number(
-					source.value)) ? Number(source.value) : DEFAULT_SETTINGS[
-					key])),
+				value: normalize(source.value ?? oldDefaultFor(key,
+					previousVersion)),
 				ranges: ranges.length ? ranges : defaults[key].ranges
 			};
 		}
 		return defaults;
 	}
 
-	function updateRandomnessLimits(previousExtended, nextExtended) {
+	function updateRandomnessLimits(previousMode, nextMode) {
 		for (const {
-				key,
-				step
+				key
 			}
 			of CONTROL_CONFIG) {
-			const previous = getControlLimits(key, previousExtended);
-			const next = getControlLimits(key, nextExtended);
+			const previous = getControlLimits(key, previousMode);
+			const next = getControlLimits(key, nextMode);
 			const config = randomnessSettings[key];
 			config.ranges = config.ranges.map(range => {
 				const wasFullRange = range.min === previous.min &&
 					range.max === previous.max;
-				if (wasFullRange) return {
-					min: next.min,
-					max: next.max
-				};
-				const normalize = value => {
-					const clamped = Math.min(next.max, Math.max(next.min,
-						value));
-					return Number((next.min + Math.round((clamped - next
-						.min) / step) * step).toFixed(2));
-				};
-				const min = normalize(range.min);
-				const max = normalize(range.max);
-				return {
-					min: Math.min(min, max),
-					max: Math.max(min, max)
-				};
+				if (wasFullRange) return { ...next };
+				const min = normalizeControlValue(key, range.min, nextMode);
+				const max = normalizeControlValue(key, range.max, nextMode);
+				return { min: Math.min(min, max), max: Math.max(min, max) };
 			});
-			config.value = Math.min(next.max, Math.max(next.min, config.value));
+			config.value = normalizeControlValue(key, config.value, nextMode);
 		}
 	}
 
-	function getControlLimits(key, extended = extendedLimits) {
+	function getControlStep(key, mode = limitMode) {
 		const control = CONTROL_CONFIG.find(item => item.key === key);
-		return extended ? {
-			min: control.extendedMin,
-			max: control.extendedMax
-		} : {
-			min: control.min,
-			max: control.max
-		};
+		return control.steps[mode];
 	}
 
-	function clampSettings(values, extended = extendedLimits) {
+	function getControlLimits(key, mode = limitMode) {
+		const control = CONTROL_CONFIG.find(item => item.key === key);
+		const [min, max] = control.limits[mode];
+		return { min, max };
+	}
+
+	function normalizeControlValue(key, value, mode = limitMode) {
+		const { min, max } = getControlLimits(key, mode);
+		const step = getControlStep(key, mode);
+		const number = Number(value);
+		if (!Number.isFinite(number)) return DEFAULT_SETTINGS[key];
+		const snapped = min + Math.round((number - min) / step) * step;
+		const decimals = step < 0.001 ? 4 : 2;
+		return Number(Math.min(max, Math.max(min, snapped)).toFixed(decimals));
+	}
+
+	function clampSettings(values, mode = limitMode) {
 		const result = {};
 		for (const {
 				key
 			}
 			of CONTROL_CONFIG) {
-			const {
-				min,
-				max
-			} = getControlLimits(key, extended);
-			const value = Number(values?.[key] ?? DEFAULT_SETTINGS[key]);
-			result[key] = Number.isFinite(value) ? Math.min(max, Math.max(
-				min, value)) : DEFAULT_SETTINGS[key];
+			result[key] = normalizeControlValue(key,
+				values?.[key] ?? DEFAULT_SETTINGS[key], mode);
 		}
 		return result;
 	}
@@ -345,13 +322,32 @@
 		};
 	}
 
-	function migrateLegacyProfile(profile) {
+	function migrateOldValue(key, value, previousVersion) {
+		let number = Number(value);
+		if (!Number.isFinite(number)) return DEFAULT_SETTINGS[key];
+		if (previousVersion < 2) {
+			if (["brightness", "contrast", "saturate"].includes(key))
+				number = (number - 1) * 100;
+			else if (key === "sharpness") number *= 20;
+		}
+		if (["brightness", "contrast", "saturate"].includes(key))
+			return 1 + number / 100;
+		if (key === "temperature") return 1 + number / 500;
+		if (key === "sharpness") return 1 + number / 100;
+		return number;
+	}
+
+	function oldDefaultFor(key, previousVersion) {
+		if (previousVersion >= SETTINGS_VERSION || key === "gamma") return 1;
+		return previousVersion < 2 && ["brightness", "contrast",
+			"saturate"].includes(key) ? 1 : 0;
+	}
+
+	function migrateOldProfile(profile, previousVersion) {
 		return {
-			...profile,
-			brightness: (Number(profile.brightness ?? 1) - 1) * 100,
-			contrast: (Number(profile.contrast ?? 1) - 1) * 100,
-			saturate: (Number(profile.saturate ?? 1) - 1) * 100,
-			sharpness: Number(profile.sharpness ?? 0) * 20
+			...Object.fromEntries(CONTROL_CONFIG.map(({ key }) => [key,
+				migrateOldValue(key, profile[key] ?? oldDefaultFor(key,
+					previousVersion), previousVersion)]))
 		};
 	}
 
@@ -362,17 +358,21 @@
 				randomnessSettings = defaultRandomnessSettings();
 				return;
 			}
-			extendedLimits = saved.extendedLimits === true;
+			const previousVersion = Number(saved.settingsVersion) || 1;
+			limitMode = ["off", "on", "ultimate"].includes(saved.limitMode) ?
+				saved.limitMode : saved.extendedLimits === true ? "on" : "off";
 			compatibilityMode = saved.compatibilityMode === true;
 			workOnImages = saved.workOnImages !== false;
 			keepQuality = saved.keepQuality !== false;
-			randomnessSettings = normalizeRandomnessSettings(saved.randomnessSettings);
+			randomnessSettings = normalizeRandomnessSettings(
+				saved.randomnessSettings, limitMode, previousVersion);
 			const source = saved.customProfiles ?? saved.profiles ?? {};
 			for (const [name, profile] of Object.entries(source)) {
 				if (!name || name === "Default" || !profile ||
 					typeof profile !== "object") continue;
-				const migrated = clampSettings(saved.settingsVersion >= 2 ?
-					profile : migrateLegacyProfile(profile), true);
+				const migrated = clampSettings(previousVersion < SETTINGS_VERSION ?
+					migrateOldProfile(profile, previousVersion) : profile,
+					"ultimate");
 				if (Object.hasOwn(BUILT_IN_PROFILES, name)) {
 					// Preserve old modified presets under a separate name.
 					if (saved.settingsVersion < 3 && CONTROL_CONFIG.some(({
@@ -391,10 +391,17 @@
 				customProfiles[name] = migrated;
 			}
 			const profiles = allProfiles();
-			currentProfile = Object.hasOwn(profiles, saved.currentProfile) ?
-				saved.currentProfile : "Default";
-			settings = clampSettings(saved.settings ?? profiles[
-				currentProfile]);
+			const savedProfile = saved.currentProfile === "Default" ?
+				"Defaultness" : saved.currentProfile;
+			currentProfile = Object.hasOwn(profiles, savedProfile) ?
+				savedProfile : "Defaultness";
+			const savedSettings = saved.settingsVersion >= SETTINGS_VERSION ?
+				saved.settings : saved.settings ? migrateOldProfile(
+					saved.settings, previousVersion) : profiles[currentProfile];
+			settings = clampSettings(savedSettings ?? profiles[currentProfile]);
+			if (previousVersion < SETTINGS_VERSION ||
+				saved.currentProfile === "Default" ||
+				saved.extendedLimits !== undefined) saveState();
 		} catch (error) {
 			console.warn("[Vividness] Unable to load settings:", error);
 		}
@@ -410,12 +417,13 @@
 				settings,
 				compatibilityMode,
 				workOnImages,
-				extendedLimits,
+				limitMode,
 				keepQuality,
 				randomnessSettings
 			}));
 		} catch (error) {
-			/* Storage may be unavailable. */ }
+			console.warn("[Vividness] Unable to save settings:", error);
+		}
 	}
 
 	function scheduleSave() {
@@ -486,8 +494,8 @@
 			return node;
 		};
 		// Use the same color space in both modes to avoid changing preset behavior.
-		if (settings.temperature !== 0) {
-			const warmth = settings.temperature / 500;
+		if (settings.temperature !== 1) {
+			const warmth = settings.temperature - 1;
 			append("feColorMatrix", {
 				in: input,
 				type: "matrix",
@@ -511,15 +519,15 @@
 			input = "gamma-output";
 		}
 		if (keepQuality) input = appendQualityStage(stages, input);
-		if (settings.sharpness < 0) {
+		if (settings.sharpness < 1) {
 			append("feGaussianBlur", {
 				in: input,
-				stdDeviation: -settings.sharpness / 50,
+				stdDeviation: (1 - settings.sharpness) * 2,
 				edgeMode: "duplicate",
 				result: "sharpness-output"
 			});
-		} else if (settings.sharpness > 0) {
-			const amount = settings.sharpness / 100;
+		} else if (settings.sharpness > 1) {
+			const amount = settings.sharpness - 1;
 			append("feConvolveMatrix", {
 				in: input,
 				order: 3,
@@ -536,11 +544,11 @@
 	function buildFilterString() {
 		const filters = [];
 		for (const key of ["brightness", "contrast", "saturate"]) {
-			if (settings[key] !== 0) filters.push(
-				`${key}(${Math.max(0, 1 + settings[key] / 100)})`);
+			if (settings[key] !== 1) filters.push(
+				`${key}(${Math.max(0, settings[key])})`);
 		}
-		if (keepQuality || settings.temperature !== 0 || settings.gamma !==
-			1 || settings.sharpness !== 0) filters.push(
+		if (keepQuality || settings.temperature !== 1 || settings.gamma !==
+			1 || settings.sharpness !== 1) filters.push(
 			`url(#${FILTER_ID})`);
 		return filters.join(" ");
 	}
@@ -668,8 +676,8 @@
 	}
 
 	function formatSettingValue(key, value) {
-		return key === "gamma" ? Number(value)
-			.toFixed(2) : String(value);
+		const decimals = key === "gamma" && limitMode === "ultimate" ? 4 : 2;
+		return Number(value).toFixed(decimals);
 	}
 	const find = id => panelContent.getElementById(id);
 
@@ -678,14 +686,13 @@
 				key
 			}
 			of CONTROL_CONFIG) {
-			const {
-				min,
-				max
-			} = getControlLimits(key);
+			const { min, max } = getControlLimits(key);
+			const step = getControlStep(key);
 			for (const suffix of ["range", "number"]) {
 				const input = find(`${key}-${suffix}`);
 				input.min = min;
 				input.max = max;
+				input.step = step;
 				input.value = formatSettingValue(key, settings[key]);
 			}
 		}
@@ -695,9 +702,10 @@
 		const select = find("vividness-profile");
 		select.replaceChildren();
 		for (const [name, profile] of Object.entries(allProfiles())) {
+			const displayValues = clampSettings(profile);
 			const option = document.createElement("option");
 			option.value = name;
-			option.textContent = `${name} ┃ ${CONTROL_CONFIG.map(({ key, symbol }) => `${symbol}∶${formatSettingValue(key, profile[key])}`).join(" │")}`;
+			option.textContent = `${name} ┃ ${CONTROL_CONFIG.map(({ key, symbol }) => `${symbol}∶${formatSettingValue(key, displayValues[key])}`).join(" │")}`;
 			select.append(option);
 		}
 		if (currentProfile === TEMPORARY_PROFILE) {
@@ -713,12 +721,13 @@
 
 	function randomValueFor(key) {
 		const control = CONTROL_CONFIG.find(item => item.key === key);
+		const step = getControlStep(key);
 		const ranges = randomnessSettings[key].ranges.slice()
 			.sort((left, right) => left.min - right.min);
 		const merged = [];
 		for (const range of ranges) {
 			const previous = merged[merged.length - 1];
-			if (previous && range.min <= previous.max + control.step) {
+			if (previous && range.min <= previous.max + step) {
 				previous.max = Math.max(previous.max, range.max);
 			} else {
 				merged.push({
@@ -727,12 +736,12 @@
 			}
 		}
 		const counts = merged.map(range => Math.floor((range.max -
-			range.min) / control.step + 1e-7) + 1);
+			range.min) / step + 1e-7) + 1);
 		let choice = Math.floor(Math.random() * counts.reduce((sum,
 			count) => sum + count, 0));
 		for (let index = 0; index < merged.length; index++) {
-			if (choice < counts[index]) return Number((merged[index].min +
-				choice * control.step).toFixed(2));
+			if (choice < counts[index]) return normalizeControlValue(key,
+				merged[index].min + choice * step);
 			choice -= counts[index];
 		}
 		return merged[0].min;
@@ -793,7 +802,7 @@
 	function deleteProfile() {
 		if (!Object.hasOwn(customProfiles, currentProfile)) return;
 		delete customProfiles[currentProfile];
-		loadProfile("Default");
+		loadProfile("Defaultness");
 	}
 
 	function buildPanel() {
@@ -817,8 +826,11 @@
 			return element;
 		};
 		const style = create("style", {}, `
-:host { color-scheme:dark; font:13px/1.35 system-ui,sans-serif; pointer-events:auto!important; }
-* { box-sizing:border-box; }
+:host { color-scheme:dark; font:13px/1.35 "Tektur",system-ui,sans-serif; pointer-events:auto!important; }
+* { box-sizing:border-box; } .vividness-slider-input { background-color: #b6d47c37;
+    border-radius: 25px;
+    height: 9px;
+    border: 1px solid #b6d47c4a;}
 .panel { width:430px; max-width:calc(100vw - 32px); max-height:calc(100vh - 40px); overflow:auto; padding:14px; color:#f4f4f2; background:#202523; border:1px solid #59615c; border-radius:8px; box-shadow:0 8px 28px #0008; }
 header,.profile-row,.profile-actions { display:flex; align-items:center; gap:8px; }
 header { justify-content:space-between; margin-bottom:12px; font-size:15px; font-weight:650; }
@@ -836,6 +848,9 @@ button:disabled { opacity:.45; cursor:default; }
 input[type=range] { width:100%; height:18px; appearance:none; background:transparent; margin:0; }
 .control input[type=range]::-webkit-slider-runnable-track { height:6px; background:var(--range-track); border-radius:999px; }
 .control input[type=range]::-moz-range-track { height:6px; background:var(--range-track); border-radius:999px; }
+.panel.mode-off .control input[type=range] { --range-track:#62836e; }
+.panel.mode-on .control input[type=range] { --range-track:linear-gradient(90deg,#62836e,#8fbf8a 48%,#c6d878); }
+.panel.mode-ultimate .control input[type=range] { --range-track:repeating-linear-gradient(90deg,#62836e 0%,#8fbf8a 9%,#8fbf8a 10%,#a8c978 19%,#a8c978 20%); }
 input[type=range]::-webkit-slider-thumb { width:14px; height:14px; margin-top:-4px; appearance:none; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
 input[type=range]::-moz-range-thumb { width:14px; height:14px; background:#b6d47c; border:2px solid #202523; border-radius:50%; }
 input[type=number] { width:54px; padding:3px 5px; }
@@ -846,6 +861,7 @@ input[type=number] { width:54px; padding:3px 5px; }
 .profile-label { display:block; margin:0 0 4px; font-size:11px; color:#b9c2bc; }
 .profile-row { padding-bottom:7px; }
 select { min-width:0; flex:1; padding:3px 6px; }
+.profile-row select { font-size:15px; font-weight:600; }
 .profile-actions { margin-top:2px; }
 .profile-actions input[type=text] { min-width:0; flex:1; padding:4px 7px; }
 .vividness-randomizer-generate-button { width:100%; margin:0 0 8px; font-weight:650; }
@@ -872,6 +888,14 @@ select { min-width:0; flex:1; padding:3px 6px; }
 .vividness-randomizer-fixed-value-controls input[type=range]::-webkit-slider-thumb,.vividness-randomizer-fixed-value-controls input[type=range]::-moz-range-thumb { background:#62836e; }
 .vividness-randomizer-fixed-value-controls input[type=number] { width:48px; }
 .vividness-randomizer-parameter-row-disabled .vividness-randomizer-parameter-label { color:#9ca8a0; }
+.mode-toggle { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.mode-toggle button { padding:6px 3px; }
+.mode-toggle button[aria-pressed=true] { color:#202523; background:#b6d47c; border-color:#b6d47c; font-weight:700; }
+.panel.mode-on .control,.panel.mode-ultimate .control { grid-template-columns:minmax(0,1fr) 60px 28px; gap:5px 8px; padding:5px 0; }
+.panel.mode-on .control .label,.panel.mode-ultimate .control .label { grid-column:1; grid-row:1; }
+.panel.mode-on .control input[type=number],.panel.mode-ultimate .control input[type=number] { grid-column:2; grid-row:1; }
+.panel.mode-on .control .reset,.panel.mode-ultimate .control .reset { grid-column:3; grid-row:1; }
+.panel.mode-on .control input[type=range],.panel.mode-ultimate .control input[type=range] { grid-column:1/-1; grid-row:2; }
 @media(max-width:450px) { .panel { width:calc(100vw - 24px); } .control { grid-template-columns:102px minmax(40px,1fr) 54px 28px; gap:6px; } .vividness-randomizer-parameter-row { grid-template-columns:20px 72px minmax(0,1fr) 22px 22px; gap:4px; } .vividness-randomizer-interval-row { grid-template-columns:38px minmax(25px,1fr) 38px 20px; gap:2px; } .vividness-randomizer-interval-row input[type=number] { width:38px; font-size:10px; } input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; } }
 `);
 
@@ -955,22 +979,23 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		for (const {
 				key,
 				symbol,
-				label,
-				step
+				label
 			}
 			of CONTROL_CONFIG) {
+			const step = getControlStep(key);
 			const row = create("div", {
 				class: "control"
 			});
 			const range = create("input", {
 				id: `${key}-range`,
 				type: "range",
+				class: "vividness-slider-input",
 				step
 			});
 			const number = create("input", {
 				id: `${key}-number`,
 				type: "number",
-				step,
+				step: getControlStep(key),
 				"aria-label": `${label} value`
 			});
 			const reset = create("button", {
@@ -980,31 +1005,22 @@ select { min-width:0; flex:1; padding:3px 6px; }
 				title: `Reset ${label} to default`,
 				"aria-label": `Reset ${label} to default`
 			}, "⭯");
-			range.style.setProperty("--range-track",
-				"linear-gradient(to right,rgba(56,189,248,.15),rgba(129,140,248,.65) 22%,rgba(182,212,124,.85) 50%,rgba(250,204,21,.85) 70%,rgba(249,115,22,.65) 85%,rgba(239,68,68,.15))"
-				);
 			const update = (value, normalize = false) => {
 				if (value === "" || !Number.isFinite(Number(value)))
-					return;
-				const {
-					min,
-					max
-				} = getControlLimits(key);
-				settings[key] = Math.min(max, Math.max(min, Number(
-					value)));
+					return false;
+				settings[key] = normalizeControlValue(key, value);
 				range.value = settings[key];
 				if (normalize) number.value = formatSettingValue(key,
 					settings[key]);
 				scheduleRender();
 				scheduleSave();
+				return true;
 			};
 			range.addEventListener("input", () => update(range.value,
 			true));
-			number.addEventListener("input", () => update(number.value));
 			number.addEventListener("change", () => {
 				update(number.value, true);
-				number.value = formatSettingValue(key, settings[
-					key]);
+				number.value = formatSettingValue(key, settings[key]);
 			});
 			reset.addEventListener("click", () => {
 				settings[key] = DEFAULT_SETTINGS[key];
@@ -1021,6 +1037,42 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		makeCollapsibleSection("Vividness Parameters",
 			"vividness-parameters").append(rows);
 
+		const modeBody = makeCollapsibleSection("Extendelimitness",
+			"vividness-limit-mode", false);
+		const modeToggle = create("div", {
+			class: "mode-toggle",
+			role: "group",
+			"aria-label": "Extendelimitness mode"
+		});
+		const modeButtons = new Map();
+		for (const [mode, label] of [["off", "Off"], ["on", "On"],
+				["ultimate", "Ultimate"]]) {
+			const button = create("button", {
+				type: "button",
+				"aria-pressed": String(limitMode === mode)
+			}, label);
+			button.addEventListener("click", () => {
+				if (limitMode === mode) return;
+				const previousMode = limitMode;
+				limitMode = mode;
+				updateRandomnessLimits(previousMode, limitMode);
+				settings = clampSettings(settings);
+				panel.classList.remove("mode-off", "mode-on", "mode-ultimate");
+				panel.classList.add(`mode-${limitMode}`);
+				for (const [buttonMode, modeButton] of modeButtons)
+					modeButton.setAttribute("aria-pressed", String(
+						buttonMode === limitMode));
+				updateControlValues();
+				updateProfileOptions();
+				updateRandomnessControls();
+				scheduleRender();
+				saveState();
+			});
+			modeButtons.set(mode, button);
+			modeToggle.append(button);
+		}
+		modeBody.append(modeToggle);
+
 		const randomnessSettingsBody = makeCollapsibleSection("Randomness Settings",
 			"vividness-randomness", false);
 		const generateTemporaryProfileButton = create("button", {
@@ -1035,8 +1087,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		for (const {
 				key,
 				symbol,
-				label,
-				step
+				label
 			}
 			of CONTROL_CONFIG) {
 			const randomizerParameterRow = create("div", {
@@ -1071,18 +1122,12 @@ select { min-width:0; flex:1; padding:3px 6px; }
 				"aria-label": `Reset ${label} randomness to its default range`
 			}, "⭯");
 			const getRandomizationLimits = () => getControlLimits(key);
-			const normalizeRandomizationValue = value => {
-				const limits = getRandomizationLimits();
-				const numericValue = Number(value);
-				if (!Number.isFinite(numericValue)) return limits.min;
-				const snappedValue = limits.min + Math.round((numericValue - limits
-					.min) / step) * step;
-				return Number(Math.min(limits.max, Math.max(limits.min,
-					snappedValue)).toFixed(2));
-			};
+			const normalizeRandomizationValue = value =>
+				normalizeControlValue(key, value);
 			const renderRandomizationParameterRow = () => {
 				const parameterRandomization = randomnessSettings[key];
 				const limits = getRandomizationLimits();
+				const step = getControlStep(key);
 				randomizerParameterRow.classList.toggle(
 					"vividness-randomizer-parameter-row-disabled",
 					!parameterRandomization.enabled);
@@ -1117,7 +1162,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 							min: limits.min,
 							max: limits.max,
 							step,
-							class: "vividness-randomizer-range-minimum",
+							class: "vividness-slider-input vividness-randomizer-range-minimum",
 							"aria-label": `${label} range ${index + 1} minimum`
 						});
 						const maximumRangeInput = create("input", {
@@ -1125,7 +1170,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 							min: limits.min,
 							max: limits.max,
 							step,
-							class: "vividness-randomizer-range-maximum",
+							class: "vividness-slider-input vividness-randomizer-range-maximum",
 							"aria-label": `${label} range ${index + 1} maximum`
 						});
 						const syncIntervalInputs = () => {
@@ -1157,10 +1202,6 @@ select { min-width:0; flex:1; padding:3px 6px; }
 							updateRangeEndpoint(true, minimumRangeInput.value));
 						maximumRangeInput.addEventListener("input", () =>
 							updateRangeEndpoint(false, maximumRangeInput.value));
-						minimumValueInput.addEventListener("input", () =>
-							updateRangeEndpoint(true, minimumValueInput.value));
-						maximumValueInput.addEventListener("input", () =>
-							updateRangeEndpoint(false, maximumValueInput.value));
 						for (const endpointInput of [minimumValueInput,
 								maximumValueInput])
 							endpointInput.addEventListener("change", () => {
@@ -1205,6 +1246,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 						min: limits.min,
 						max: limits.max,
 						step,
+						class: "vividness-slider-input",
 						"aria-label": `Fixed ${label} value`
 					});
 					fixedValueSlider.style.setProperty("--range-track", "#62836e");
@@ -1230,10 +1272,11 @@ select { min-width:0; flex:1; padding:3px 6px; }
 					};
 					fixedValueSlider.addEventListener("input", () =>
 						setFixedRandomizationValue(fixedValueSlider.value));
-					fixedValueInput.addEventListener("input", () =>
-						setFixedRandomizationValue(fixedValueInput.value));
-					fixedValueInput.addEventListener("change", () =>
-						setFixedRandomizationValue(fixedValueInput.value));
+					fixedValueInput.addEventListener("change", () => {
+						setFixedRandomizationValue(fixedValueInput.value);
+						fixedValueInput.value = formatSettingValue(key,
+							parameterRandomization.value);
+					});
 					fixedValueControls.append(fixedValueSlider, fixedValueInput);
 					randomizationRangeControls.append(fixedValueControls);
 					addRangeButton.disabled = true;
@@ -1258,8 +1301,8 @@ select { min-width:0; flex:1; padding:3px 6px; }
 				scheduleSave();
 			});
 			resetRandomizationButton.addEventListener("click", () => {
-				const defaultMin = key === "gamma" ? 0.75 : -25;
-				const defaultMax = key === "gamma" ? 1.25 : 25;
+				const [defaultMin, defaultMax] = CONTROL_CONFIG.find(item =>
+					item.key === key).randomRange;
 				randomnessSettings[key] = {
 					enabled: true,
 					value: DEFAULT_SETTINGS[key],
@@ -1285,7 +1328,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		profileBody.append(create("label", {
 			class: "profile-label",
 			for: "vividness-profile"
-		}, "Current Active Profile"));
+		}, "Current Active Profile (Alt+R: Defaultness)"));
 		const profileRow = create("div", {
 			class: "profile-row"
 		});
@@ -1331,20 +1374,6 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		makeCollapsibleSection("Vividness Options",
 			"vividness-options").append(checks);
 
-		const settingsBody = makeCollapsibleSection("Vividness Settings",
-			"vividness-settings");
-		settingsBody.append(checkbox("vividness-extended-limits",
-			"Extended Limits", extendedLimits, value => {
-				const previousExtended = extendedLimits;
-				extendedLimits = value;
-				updateRandomnessLimits(previousExtended, value);
-				settings = clampSettings(settings);
-				updateControlValues();
-				updateRandomnessControls();
-				scheduleRender();
-				saveState();
-			}, "vividness-extended-limits-input"));
-
 		const profileActionsBody = makeCollapsibleSection(
 			"Add New User Profile", "vividness-add-user-profile");
 		const actions = create("div", {
@@ -1375,6 +1404,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			"#vividness-dialog::backdrop { background:transparent; }"
 			));
 		document.body.append(panel);
+		panel.classList.add(`mode-${limitMode}`);
 		close.addEventListener("click", togglePanel);
 		panel.addEventListener("cancel", event => {
 			event.preventDefault();
@@ -1421,6 +1451,11 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			.length) % names.length]);
 	}
 
+	function isEditableTarget(target) {
+		return target instanceof HTMLElement && (target.isContentEditable ||
+			/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+	}
+
 	function initialize() {
 		loadSavedState();
 		buildPanel();
@@ -1455,7 +1490,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			if (event.isComposing || event.repeat) return;
 			const path = event.composedPath();
 			const target = path[0];
-			if (target === find("vividness-profile-name")) return;
+			if (isEditableTarget(target)) return;
 			const plain = !event.altKey && !event.shiftKey && !event
 				.ctrlKey && !event.metaKey;
 			const alt = event.altKey && !event.shiftKey && !event
@@ -1469,14 +1504,8 @@ select { min-width:0; flex:1; padding:3px 6px; }
 				cycleProfile(-1);
 			else if (alt && event.code === "Comma") action = () =>
 				cycleProfile(1);
-			else if (event.code === "F8" && event.altKey && event
-				.shiftKey && !event.ctrlKey && !event.metaKey && !
-				path.includes(panel) && !(
-					target instanceof HTMLElement && (target
-						.isContentEditable ||
-						/^(INPUT|TEXTAREA|SELECT)$/.test(target
-							.tagName)))) action = () => loadProfile(
-				"Default");
+			else if (alt && event.code === "KeyR") action = () =>
+				loadProfile("Defaultness");
 			if (action) {
 				event.preventDefault();
 				event.stopImmediatePropagation();
