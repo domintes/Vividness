@@ -17,6 +17,7 @@
 	const NS = "http://www.w3.org/2000/svg";
 	const FILTER_ID = "vividness-filter";
 	const TEMPORARY_PROFILE = "__vividness-temporary-profile__";
+	// Here should be something like: VIVIDNESSSECTIONS
 	const DEFAULT_SETTINGS = Object.freeze({
 		brightness: 1,
 		contrast: 1,
@@ -156,6 +157,12 @@
 			contrast: 3,
 			saturate: 10,
 			sharpness: 2
+		}),
+        "Cool Anime": preset({
+			contrast: 72,
+			saturate: -15,
+			sharpness: 17,
+            gamma: 0.85
 		}),
 		"Compressed Video": preset({
 			contrast: -3,
@@ -827,7 +834,7 @@
 		};
 		const style = create("style", {}, `
 :host { color-scheme:dark; font:13px/1.35 "Tektur",system-ui,sans-serif; pointer-events:auto!important; }
-* { box-sizing:border-box; } .vividness-slider-input { background-color: #b6d47c37;
+* { box-sizing:border-box; } .vividness-slider-input { background-color: #b6d47c37; background: #4c583d2b !important;
     border-radius: 25px;
     height: 9px;
     border: 1px solid #b6d47c4a;}
@@ -915,7 +922,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		}, "✗");
 		header.append(create("span", {}, "Vividness"), close);
 		section.append(header);
-		const makeCollapsibleSection = (title, id, expanded = true) => {
+		const createcreateVividnessSection = (title, id, expanded = true) => {
 			const container = create("section", {
 				class: "vividness-section"
 			});
@@ -1034,10 +1041,10 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			}, `${symbol} ${label}`), range, number, reset);
 			rows.append(row);
 		}
-		makeCollapsibleSection("Vividness Parameters",
+		createcreateVividnessSection("Vividness Parameters",
 			"vividness-parameters").append(rows);
 
-		const modeBody = makeCollapsibleSection("Extendelimitness",
+		const modeBody = createcreateVividnessSection("Extendelimitness",
 			"vividness-limit-mode", false);
 		const modeToggle = create("div", {
 			class: "mode-toggle",
@@ -1073,7 +1080,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 		}
 		modeBody.append(modeToggle);
 
-		const randomnessSettingsBody = makeCollapsibleSection("Randomness Settings",
+		const randomnessSettingsBody = createcreateVividnessSection("Randomness Settings",
 			"vividness-randomness", false);
 		const generateTemporaryProfileButton = create("button", {
 			class: "vividness-randomizer-generate-button",
@@ -1323,7 +1330,7 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			renderRandomizationParameterRow();
 		}
 
-		const profileBody = makeCollapsibleSection("Vividness Profiles",
+		const profileBody = createcreateVividnessSection("Vividness Profiles",
 			"vividness-current-profile");
 		profileBody.append(create("label", {
 			class: "profile-label",
@@ -1371,10 +1378,10 @@ select { min-width:0; flex:1; padding:3px 6px; }
 			}, "vividness-keep-quality-input",
 			"Experimental mild spatial smoothing to reduce visible artifacts; may soften detail."
 			));
-		makeCollapsibleSection("Vividness Options",
+		createcreateVividnessSection ("Vividness Options",
 			"vividness-options").append(checks);
 
-		const profileActionsBody = makeCollapsibleSection(
+		const profileActionsBody = createcreateVividnessSection (
 			"Add New User Profile", "vividness-add-user-profile");
 		const actions = create("div", {
 			class: "profile-actions"
